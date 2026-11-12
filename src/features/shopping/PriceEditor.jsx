@@ -3,6 +3,7 @@ import { useState } from 'react'
 
 // Third-party
 import {
+  Autocomplete,
   Box,
   Button,
   InputAdornment,
@@ -12,24 +13,51 @@ import {
 } from '@mui/material'
 
 // Utils
-import { parseDecimal } from '../../utils/shoppingHelpers'
+import {
+  cleanStoreName,
+  parseDecimal
+} from '../../utils/shoppingHelpers'
 
 
 const UNITS = ['kg', 'un', 'L']
 
 
+const helpText = ({ askBrand, askStore }) => {
+  if (askStore) {
+    return askBrand
+      ? 'Cada marca e cada loja têm seu preço. Ele fica disponível para todos que usam este produto.'
+      : 'Cada loja tem seu preço. Ele fica disponível para todos que usam este produto.'
+  }
+
+  return 'O preço fica disponível para todos que usam este produto.'
+}
+
+
 // Price entry for items without a CEASA price.
 // The unit is only asked when the product doesn't have one yet; the
-// brand (optional) only for user-created products without one.
-function PriceEditor({ needsUnit, askBrand, onSave }) {
+// brand (optional) only on a user-created product's first price. The
+// store is required for user-created products (prices vary by store);
+// `stores` are suggestions and `initialStore` prefills an update.
+function PriceEditor({
+  needsUnit,
+  askBrand,
+  askStore,
+  stores = [],
+  initialStore = '',
+  onSave
+}) {
   const [price, setPrice] = useState('')
   const [unit, setUnit] = useState('')
   const [brand, setBrand] = useState('')
+  const [store, setStore] = useState(initialStore)
 
   const parsedPrice = parseDecimal(price)
+  const storeName = cleanStoreName(store)
 
   const isValid =
-    parsedPrice > 0 && (!needsUnit || !!unit)
+    parsedPrice > 0 &&
+    (!needsUnit || !!unit) &&
+    (!askStore || !!storeName)
 
   const handleSubmit = event => {
     event.preventDefault()
@@ -39,19 +67,51 @@ function PriceEditor({ needsUnit, askBrand, onSave }) {
     onSave(
       Math.round(parsedPrice * 100) / 100,
       needsUnit ? unit : null,
-      (askBrand && brand.trim()) || null
+      (askBrand && brand.trim()) || null,
+      askStore ? storeName : null
     )
   }
 
+  // Focus goes to the first field the user still has to fill.
+  const focusStore = askStore && !initialStore
+  const focusBrand = askBrand && !focusStore
+
   return (
     <Box component="form" onSubmit={handleSubmit} sx={{ mt: 1.5 }}>
+      {askStore && (
+        <Autocomplete
+          freeSolo
+          options={stores.map(option => option.name)}
+          inputValue={store}
+          onInputChange={(_event, value) => setStore(value)}
+          renderInput={params => (
+            <TextField
+              {...params}
+              label="Loja"
+              placeholder="Ex.: Zaffari"
+              size="small"
+              autoFocus={focusStore}
+              slotProps={{
+                htmlInput: {
+                  ...params.inputProps,
+                  maxLength: 40,
+                  autoCapitalize: 'words',
+                  enterKeyHint: 'next'
+                }
+              }}
+            />
+          )}
+          sx={{ mb: 1 }}
+        />
+      )}
+
       {askBrand && (
         <TextField
           label="Marca (opcional)"
           placeholder="Ex.: Ypê"
           size="small"
           fullWidth
-          autoFocus
+          autoFocus={focusBrand}
           value={brand}
           onChange={event => setBrand(event.target.value)}
           slotProps={{
@@ -70,7 +130,7 @@ function PriceEditor({ needsUnit, askBrand, onSave }) {
           label="Preço"
           placeholder="0,00"
           size="small"
-          autoFocus={!askBrand}
+          autoFocus={!focusStore && !focusBrand}
           value={price}
           onChange={event => setPrice(event.target.value)}
           slotProps={{
@@ -119,9 +179,7 @@ function PriceEditor({ needsUnit, askBrand, onSave }) {
         color="text.secondary"
         sx={{ display: 'block', mt: 0.75 }}
       >
-        {askBrand
-          ? 'Marcas diferentes têm preços diferentes. O preço fica disponível para todos que usam este produto.'
-          : 'O preço fica disponível para todos que usam este produto.'}
+        {helpText({ askBrand, askStore })}
       </Typography>
     </Box>
   )

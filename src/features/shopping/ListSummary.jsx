@@ -6,6 +6,7 @@ import {
 } from '@mui/material'
 import { alpha } from '@mui/material/styles'
 
+import SellOutlinedIcon from '@mui/icons-material/SellOutlined'
 import TrendingDownIcon from '@mui/icons-material/TrendingDown'
 import LightbulbOutlinedIcon from '@mui/icons-material/LightbulbOutlined'
 import TrendingUpIcon from '@mui/icons-material/TrendingUp'
@@ -62,7 +63,8 @@ function ListSummary({
   savings,
   priceDate,
   swapCount = 0,
-  swapSavings = 0
+  swapSavings = 0,
+  outdatedCount = 0
 }) {
   const progress =
     itemCount ? (checkedCount / itemCount) * 100 : 0
@@ -129,6 +131,18 @@ function ListSummary({
             <LightbulbOutlinedIcon sx={{ fontSize: 16 }} />
             {swapCount === 1 ? '1 troca' : `${swapCount} trocas`} podem economizar{' '}
             {formatCurrency(swapSavings)}
+          </Typography>
+        )}
+
+        {outdatedCount > 0 && (
+          <Typography
+            variant="caption"
+            sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 1, fontWeight: 700 }}
+          >
+            <SellOutlinedIcon sx={{ fontSize: 16 }} />
+            {outdatedCount === 1
+              ? '1 preço com mais de uma semana · atualize na lista'
+              : `${outdatedCount} preços com mais de uma semana · atualize na lista`}
           </Typography>
         )}
 

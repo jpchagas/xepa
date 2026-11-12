@@ -61,7 +61,7 @@ function EmptyState({ onAddItem }) {
 }
 
 
-function ItemStack({ items, productsById, swaps, season, seasonalIds, handlers }) {
+function ItemStack({ items, productsById, stores, swaps, season, seasonalIds, handlers }) {
   return (
     <Stack spacing={1}>
       <AnimatePresence initial={false}>
@@ -77,6 +77,7 @@ function ItemStack({ items, productsById, swaps, season, seasonalIds, handlers }
             <ShoppingListItem
               item={item}
               product={productsById.get(item.productId)}
+              stores={stores}
               swap={swaps.get(item.id)}
               season={seasonalIds.has(item.productId) ? season : null}
               {...handlers}
@@ -99,6 +100,8 @@ function ShoppingList({
   onUpdateAmount,
   onRemove,
   onSavePrice,
+  onSelectStore,
+  stores,
   swaps,
   season,
   seasonalIds,
@@ -128,6 +131,7 @@ function ShoppingList({
     onUpdateAmount,
     onRemove,
     onSavePrice,
+    onSelectStore,
     onOpenSwap
   }
 
@@ -136,6 +140,7 @@ function ShoppingList({
       <ItemStack
         items={pendingItems}
         productsById={productsById}
+        stores={stores}
         swaps={swaps}
         season={season}
         seasonalIds={seasonalIds}
@@ -161,11 +166,10 @@ function ShoppingList({
           <ItemStack
             items={checkedItems}
             productsById={productsById}
+            stores={stores}
             swaps={swaps}
             season={season}
             seasonalIds={seasonalIds}
-        season={season}
-        seasonalIds={seasonalIds}
             handlers={handlers}
           />
         </>

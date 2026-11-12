@@ -55,8 +55,10 @@ import SWAP_GROUPS from '../data/swapGroups'
 import {
   calculateSavings,
   calculateTotalPrice,
+  getKnownStores,
   getLatestFileDate,
   getProductLabel,
+  needsPriceUpdate,
   normalizeText,
   sortItemsByName
 } from '../utils/shoppingHelpers'
@@ -169,6 +171,7 @@ function MainScreen({ user }) {
     addRecipeItems,
     updateAmount,
     setItemPrice,
+    selectStore,
     swapItem,
     undoSwap,
     dismissSwap,
@@ -255,6 +258,12 @@ function MainScreen({ user }) {
     [products]
   )
 
+  // Stores anyone reported a price at, for the price editor.
+  const knownStores = useMemo(
+    () => getKnownStores(products),
+    [products]
+  )
+
   const listProductIds = useMemo(
     () => new Set(items.map(item => item.productId)),
     [items]
@@ -298,6 +307,11 @@ function MainScreen({ user }) {
   const cartTotal = calculateTotalPrice(checkedItems, productsById)
   const savings = calculateSavings(items, productsById)
   const priceDate = getLatestFileDate(items, productsById)
+
+  // User-entered prices over a week old, on items still to buy.
+  const outdatedCount = pendingItems.filter(item =>
+    needsPriceUpdate(item, productsById.get(item.productId))
+  ).length
 
   const getItemName = item =>
     getProductLabel(productsById.get(item.productId), item.productId)
@@ -630,6 +644,7 @@ function MainScreen({ user }) {
                   priceDate={priceDate}
                   swapCount={swaps.size}
                   swapSavings={swapSavings}
+                  outdatedCount={outdatedCount}
                 />
               )}
 
@@ -643,6 +658,8 @@ function MainScreen({ user }) {
                 onUpdateAmount={updateAmount}
                 onRemove={handleRemoveItem}
                 onSavePrice={setItemPrice}
+                onSelectStore={selectStore}
+                stores={knownStores}
                 swaps={swaps}
                 season={SEASON}
                 seasonalIds={SEASONAL_IDS}

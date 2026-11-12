@@ -21,11 +21,13 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
 import LightbulbOutlinedIcon from '@mui/icons-material/LightbulbOutlined'
 import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked'
 import SellOutlinedIcon from '@mui/icons-material/SellOutlined'
+import StorefrontOutlinedIcon from '@mui/icons-material/StorefrontOutlined'
 
 // Components
 import PriceEditor from './PriceEditor'
 import PriceTrendBadge from './PriceTrendBadge'
 import SeasonBadge from './SeasonBadge'
+import StorePickerDialog from './StorePickerDialog'
 import QuantityStepper from './QuantityStepper'
 
 // Utils
@@ -37,9 +39,11 @@ import {
   getItemAmount,
   getItemPricing,
   getItemTotal,
+  getPriceAgeDays,
   getPriceTrend,
   getProductName,
-  isStalePrice
+  isStalePrice,
+  needsPriceUpdate
 } from '../../utils/shoppingHelpers'
 import { isCeasaProduct } from '../../utils/recipeHelpers'
 
@@ -55,11 +59,17 @@ function ShoppingListItem({
   onUpdateAmount,
   onRemove,
   onSavePrice,
+  onSelectStore,
+  stores,
   swap,
   season,
   onOpenSwap
 }) {
-  const [editingPrice, setEditingPrice] = useState(false)
+  // null = closed; { store } = open, prefilled with that store.
+  const [priceEditor, setPriceEditor] = useState(null)
+  const [pickingStore, setPickingStore] = useState(false)
+
+  const editingPrice = !!priceEditor
 
   const x = useMotionValue(0)
   const deleteHintOpacity = useTransform(x, [-72, -16], [1, 0])
@@ -72,6 +82,10 @@ function ShoppingListItem({
   const pricing = getItemPricing(item, product)
   const hasPrice = !!pricing.price
 
+  // Products CEASA doesn't quote: prices come from users, per store.
+  const userPriced = !isCeasaProduct(product)
+  const outdated = !checked && needsPriceUpdate(item, product)
+
   const unitPrice =
     hasPrice ? getEffectivePrice(unit, pricing.price) : 0
 
@@ -82,10 +96,31 @@ function ShoppingListItem({
     ? `${formatCurrency(unitPrice)}${displayUnit ? `/${displayUnit}` : ''}`
     : 'Sem preço do CEASA'
 
-  const handleSavePrice = (price, newUnit, brand) => {
-    onSavePrice(item, price, newUnit, brand)
-    setEditingPrice(false)
+  const openPriceEditor = (store = '') =>
+    setPriceEditor({ store })
+
+  const handleSavePrice = (price, newUnit, brand, store) => {
+    onSavePrice(item, price, newUnit, brand, store)
+    setPriceEditor(null)
   }
+
+  const handleSelectStore = storeId => {
+    onSelectStore(item, storeId)
+    setPickingStore(false)
+  }
+
+  const handleAddStore = () => {
+    setPickingStore(false)
+    openPriceEditor()
+  }
+
+  // "Zaffari" when chosen; "a partir de · Zaffari" when the cheapest
+  // of several stores is shown by default.
+  const storeLabel = pricing.store && (
+    !pricing.store.chosen && pricing.storeCount > 1
+      ? `menor preço · ${pricing.store.name}`
+      : pricing.store.name
+  )
 
   return (
     <Box
@@ -233,12 +268,56 @@ function ShoppingListItem({
 
                 {season && <SeasonBadge season={season} />}
 
-                {hasPrice && isStalePrice(pricing.fileDate) && (
+                {hasPrice && !userPriced && isStalePrice(pricing.fileDate) && (
                   <Typography variant="caption" color="warning.dark">
                     cotação de {formatShortDate(pricing.fileDate)}
                   </Typography>
                 )}
               </Box>
+
+              {storeLabel && (
+                <Button
+                  size="small"
+                  onClick={() => setPickingStore(true)}
+                  startIcon={<StorefrontOutlinedIcon />}
+                  aria-label={`Loja: ${pricing.store.name}. Ver preços em ${pricing.storeCount} lojas`}
+                  sx={{
+                    mt: 0.25,
+                    ml: -0.75,
+                    px: 0.75,
+                    minHeight: 0,
+                    color: 'text.secondary',
+                    fontWeight: 600,
+                    justifyContent: 'flex-start',
+                    textAlign: 'left'
+                  }}
+                >
+                  {storeLabel}
+                  {pricing.storeCount > 1 &&
+                    ` · ${pricing.storeCount} lojas`}
+                </Button>
+              )}
+
+              {outdated && !editingPrice && (
+                <Button
+                  size="small"
+                  color="warning"
+                  onClick={() => openPriceEditor(pricing.store?.name)}
+                  sx={{
+                    mt: 0.5,
+                    px: 1.25,
+                    borderRadius: 99,
+                    bgcolor: 'warning.light',
+                    color: 'warning.dark',
+                    fontWeight: 700,
+                    justifyContent: 'flex-start',
+                    textAlign: 'left',
+                    '&:hover': { bgcolor: 'warning.light' }
+                  }}
+                >
+                  Preço de {getPriceAgeDays(pricing.fileDate)} dias atrás · atualizar?
+                </Button>
+              )}
 
               {(item.recipes?.length > 0 || item.swappedFrom) && (
                 <Typography
@@ -285,15 +364,21 @@ function ShoppingListItem({
                   mt: 1.25
                 }}
               >
-                {!hasPrice && !checked ? (
+                {!checked && (!hasPrice || userPriced) ? (
                   <Button
                     size="small"
-                    variant={editingPrice ? 'text' : 'outlined'}
+                    variant={editingPrice || hasPrice ? 'text' : 'outlined'}
                     startIcon={!editingPrice && <SellOutlinedIcon />}
-                    onClick={() => setEditingPrice(open => !open)}
+                    onClick={() =>
+                      editingPrice
+                        ? setPriceEditor(null)
+                        : openPriceEditor(pricing.store?.name)
+                    }
                     sx={{ borderRadius: 99 }}
                   >
-                    {editingPrice ? 'Cancelar' : 'Informar preço'}
+                    {editingPrice
+                      ? 'Cancelar'
+                      : hasPrice ? 'Atualizar preço' : 'Informar preço'}
                   </Button>
                 ) : (
                   <span />
@@ -308,12 +393,16 @@ function ShoppingListItem({
               </Box>
 
               <Collapse
-                in={editingPrice && !hasPrice}
+                in={editingPrice && !checked}
                 unmountOnExit
               >
                 <PriceEditor
+                  key={priceEditor?.store ?? ''}
                   needsUnit={!unit}
-                  askBrand={!isCeasaProduct(product) && !product?.brand}
+                  askBrand={userPriced && !product?.brand && !hasPrice}
+                  askStore={userPriced}
+                  stores={stores}
+                  initialStore={priceEditor?.store ?? ''}
                   onSave={handleSavePrice}
                 />
               </Collapse>
@@ -321,6 +410,17 @@ function ShoppingListItem({
           </Box>
         </Paper>
       </motion.div>
+
+      {pricing.store && (
+        <StorePickerDialog
+          open={pickingStore}
+          onClose={() => setPickingStore(false)}
+          product={product}
+          selectedStoreId={pricing.store.chosen ? pricing.store.id : null}
+          onSelect={handleSelectStore}
+          onAddStore={handleAddStore}
+        />
+      )}
     </Box>
   )
 }

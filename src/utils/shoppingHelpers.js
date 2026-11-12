@@ -110,28 +110,152 @@ export const getItemAmount = item =>
   item.amount ?? 1
 
 
-// The product's live price (updated daily from CEASA, or entered
-// manually) wins over the snapshot saved on the item when it was
-// added, which remains the fallback for older data.
+// The user's local day as "2026-11-07" (toISOString would give the UTC
+// day, which is already tomorrow after 21h in Brazil).
+export const getLocalIsoDate = (date = new Date()) =>
+  [
+    date.getFullYear(),
+    String(date.getMonth() + 1).padStart(2, '0'),
+    String(date.getDate()).padStart(2, '0')
+  ].join('-')
+
+
+const isoDayNumber = isoDate =>
+  Date.parse(`${isoDate}T12:00:00Z`) / 86400000
+
+// Whole days between a price's date and today.
+export const getPriceAgeDays = (
+  fileDate,
+  today = getLocalIsoDate()
+) =>
+  fileDate
+    ? Math.round(isoDayNumber(today) - isoDayNumber(fileDate))
+    : null
+
+
+/** Store prices (products CEASA doesn't quote) */
+
+// Prices of supermarket products vary by store; one older than this
+// asks the user for an update.
+export const STORE_PRICE_MAX_AGE_DAYS = 7
+
+// Stores are chains ("Zaffari"), identified by their normalized name
+// so "zaffari" and "Zaffari " are the same store.
+export const normalizeStoreId = name =>
+  normalizeText(name)
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+
+export const cleanStoreName = name =>
+  String(name ?? '').trim().replace(/\s+/g, ' ')
+
+
+// products/{id}.storePrices is { [storeId]: { price, previousPrice,
+// fileDate, storeName, updatedBy } }. Returned cheapest first.
+export const getStorePrices = product =>
+  Object.entries(product?.storePrices ?? {})
+    .filter(([, entry]) => entry?.price > 0)
+    .map(([storeId, entry]) => ({ storeId, ...entry }))
+    .sort((a, b) =>
+      a.price - b.price ||
+      String(a.storeName).localeCompare(String(b.storeName), 'pt-BR')
+    )
+
+
+// Every store anyone has reported a price at, for the store field's
+// suggestions. The first spelling seen is the store's name.
+export const getKnownStores = products => {
+  const stores = new Map()
+
+  products.forEach(product => {
+    getStorePrices(product).forEach(({ storeId, storeName }) => {
+      if (!stores.has(storeId)) stores.set(storeId, storeName)
+    })
+  })
+
+  return [...stores]
+    .map(([id, name]) => ({ id, name }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+}
+
+
+// The product's live price wins over the snapshot saved on the item
+// when it was added, which remains the fallback for older data.
+// Products with store prices use the item's chosen store, or the
+// cheapest store when none was chosen (`store.chosen` tells which).
 export const getItemPricing = (
   item,
   product
 ) => {
+  const storePrices = getStorePrices(product)
+
+  if (storePrices.length > 0) {
+    const chosen = item.storeId
+      ? storePrices.find(entry => entry.storeId === item.storeId)
+      : null
+
+    const entry = chosen ?? storePrices[0]
+
+    return {
+      price: entry.price,
+      previousPrice: entry.previousPrice ?? null,
+      fileDate: entry.fileDate ?? null,
+      store: {
+        id: entry.storeId,
+        name: entry.storeName,
+        chosen: !!chosen
+      },
+      storeCount: storePrices.length
+    }
+  }
+
   const latest = product?.latestPrice
 
   if (latest?.average) {
     return {
       price: latest.average,
       previousPrice: product.previousPrice?.average ?? null,
-      fileDate: latest.fileDate ?? null
+      fileDate: latest.fileDate ?? null,
+      store: null,
+      storeCount: 0
     }
   }
 
   return {
     price: item.price ?? null,
     previousPrice: item.previousPrice ?? null,
-    fileDate: item.fileDate ?? null
+    fileDate: item.fileDate ?? null,
+    store: null,
+    storeCount: 0
   }
+}
+
+
+// User-entered prices (products CEASA doesn't quote; CEASA products
+// have a category) older than a week ask the user for an update.
+// CEASA quotes refresh on their own and show "cotação de dd/mm".
+export const needsPriceUpdate = (
+  item,
+  product,
+  today = getLocalIsoDate()
+) => {
+  if (product?.category) return false
+
+  const { price, fileDate } = getItemPricing(item, product)
+
+  return (
+    !!price &&
+    getPriceAgeDays(fileDate, today) > STORE_PRICE_MAX_AGE_DAYS
+  )
+}
+
+
+export const formatPriceAge = days => {
+  if (days === null) return ''
+  if (days <= 0) return 'atualizado hoje'
+  if (days === 1) return 'atualizado ontem'
+
+  return `atualizado há ${days} dias`
 }
 
 
@@ -251,10 +375,7 @@ export const isStalePrice = (
 ) => {
   if (!fileDate) return false
 
-  const limit = new Date()
-  limit.setDate(limit.getDate() - days)
-
-  return fileDate < limit.toISOString().slice(0, 10)
+  return getPriceAgeDays(fileDate) > days
 }
 
 

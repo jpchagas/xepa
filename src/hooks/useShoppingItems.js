@@ -8,11 +8,7 @@ import {
   deleteDoc,
   deleteField,
   doc,
-  getDocs,
-  limit,
   onSnapshot,
-  orderBy,
-  query,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -23,16 +19,30 @@ import { db } from '../services/firebase'
 
 // Utils
 import {
+  cleanStoreName,
   findProductByName,
   getItemAmount,
+  getItemPricing,
+  getKnownStores,
+  getLocalIsoDate,
+  normalizeStoreId,
   normalizeText
 } from '../utils/shoppingHelpers'
 
 
 const NO_ITEMS = []
 
-const today = () =>
-  new Date().toISOString().split('T')[0]
+const NO_PRICES = { price: null, previousPrice: null, fileDate: null }
+
+// The item's own price fields: a fallback snapshot of the product's
+// price when it was added (lists show the live price).
+const snapshotPrices = product => {
+  if (!product) return NO_PRICES
+
+  const { price, previousPrice, fileDate } = getItemPricing({}, product)
+
+  return { price, previousPrice, fileDate }
+}
 
 
 // Writes are not awaited: Firestore applies them to the local
@@ -113,36 +123,18 @@ function useShoppingItems(listId, products, { onError, userId } = {}) {
   }
 
 
-  const getLatestPrices = async productId => {
-    const snapshot = await getDocs(
-      query(
-        collection(db, 'prices', productId, 'history'),
-        orderBy('fileDate', 'desc'),
-        limit(2)
-      )
-    )
-
-    const [latest, previous] =
-      snapshot.docs.map(docSnap => docSnap.data())
-
-    return {
-      price: latest?.average ?? null,
-      previousPrice: previous?.average ?? null,
-      fileDate: latest?.fileDate ?? null
-    }
-  }
-
-
-  // newItem: { type: 'existing', product } | { type: 'new', name }
+  // newItem: { type: 'existing', product, storeId? } | { type: 'new', name }
   // Adding a product that's already on the list bumps its amount.
+  // `storeId` picks the store to buy it at (else the cheapest is shown).
   const addItem = async newItem => {
     if (!newItem || !listId) return null
 
     let productId = null
-    let isNewProduct = false
+    let product = null
 
     if (newItem.type === 'existing') {
-      productId = newItem.product.id
+      product = newItem.product
+      productId = product.id
     }
 
     if (newItem.type === 'new') {
@@ -152,10 +144,10 @@ function useShoppingItems(listId, products, { onError, userId } = {}) {
 
       // A new product has no brand yet (it's set in the price
       // editor), so only a brandless product with this name is reused.
-      const existingProduct = findProductByName(products, name)
+      product = findProductByName(products, name) ?? null
 
-      if (existingProduct) {
-        productId = existingProduct.id
+      if (product) {
+        productId = product.id
       } else {
         const productRef =
           doc(collection(db, 'products'))
@@ -169,37 +161,35 @@ function useShoppingItems(listId, products, { onError, userId } = {}) {
         )
 
         productId = productRef.id
-        isNewProduct = true
       }
     }
 
     if (!productId) return null
+
+    const storeId = newItem.storeId ?? null
 
     const existingItem = items.find(
       item => item.productId === productId
     )
 
     if (existingItem) {
-      updateAmount(
-        existingItem.id,
-        getItemAmount(existingItem) + 1
+      track(
+        updateDoc(itemRef(existingItem.id), {
+          amount: getItemAmount(existingItem) + 1,
+          ...(storeId && { storeId })
+        })
       )
 
       return { status: 'incremented', productId }
     }
 
-    // Snapshot the latest two prices so the list can show
-    // the trend without reading history again.
-    const prices = isNewProduct
-      ? { price: null, previousPrice: null, fileDate: null }
-      : await getLatestPrices(productId)
-
     track(
       setDoc(doc(itemsRef()), {
         productId,
-        ...prices,
+        ...snapshotPrices(product),
         amount: 1,
         checked: false,
+        ...(storeId && { storeId }),
         addedBy: userId ?? null,
         createdAt: serverTimestamp(),
         isCustom: newItem.type === 'new'
@@ -210,13 +200,16 @@ function useShoppingItems(listId, products, { onError, userId } = {}) {
   }
 
 
-  // Manual price for products CEASA doesn't quote. Stored as the
-  // product's live price (every list sees it), in its history, and on
-  // the item itself as a fallback.
+  // Manual price for products CEASA doesn't quote, stored on the
+  // product (every list sees it), in its history, and on the item as a
+  // fallback.
+  // `storeName` (required for non-CEASA products) says where the price
+  // was found: it goes to the product's `storePrices` and becomes the
+  // item's store. `latestPrice` keeps the most recent report.
   // `brand` (optional) names the product's brand. When that name +
-  // brand already exists, the item moves to it so each brand keeps a
-  // single price; otherwise the brand is set on the product.
-  const setItemPrice = (item, price, unit, brand) => {
+  // brand already exists, the item moves to it so each brand keeps
+  // its own prices; otherwise the brand is set on the product.
+  const setItemPrice = (item, price, unit, brand, storeName) => {
     if (!listId || !item?.productId) return
 
     const product = products.find(
@@ -228,12 +221,27 @@ function useShoppingItems(listId, products, { onError, userId } = {}) {
       : null
 
     const productId = target?.id ?? item.productId
+    const priced = target ?? product
 
-    const previous = target
-      ? target.latestPrice
-      : item.price && { average: item.price, fileDate: item.fileDate }
+    const previous =
+      priced?.latestPrice ??
+      (item.price && { average: item.price, fileDate: item.fileDate })
 
-    const date = today()
+    // Reuse the spelling already known for this store.
+    const typedStore = cleanStoreName(storeName)
+    const storeId = typedStore ? normalizeStoreId(typedStore) : null
+
+    const store = storeId && {
+      id: storeId,
+      name:
+        getKnownStores(products).find(known => known.id === storeId)?.name ??
+        typedStore
+    }
+
+    const previousAtStore =
+      store && priced?.storePrices?.[store.id]?.price
+
+    const date = getLocalIsoDate()
 
     const quote = {
       average: price,
@@ -244,37 +252,63 @@ function useShoppingItems(listId, products, { onError, userId } = {}) {
 
     const batch = writeBatch(db)
 
+    // merge: true merges nested maps, so other stores' prices stay.
     batch.set(
       doc(db, 'products', productId),
       {
         ...(unit && !target?.unit && { unit }),
         ...(brand && !target && { brand }),
-        latestPrice: { ...quote, source: 'manual' },
+        latestPrice: {
+          ...quote,
+          source: 'manual',
+          ...(store && { storeId: store.id, storeName: store.name })
+        },
         previousPrice: previous?.average
           ? { average: previous.average, fileDate: previous.fileDate ?? null }
           : null,
+        ...(store && {
+          storePrices: {
+            [store.id]: {
+              price,
+              previousPrice: previousAtStore ?? null,
+              fileDate: date,
+              storeName: store.name,
+              updatedBy: userId ?? null
+            }
+          }
+        }),
         priceUpdatedAt: serverTimestamp()
       },
       { merge: true }
     )
 
+    // One history doc per day and store (CEASA ones are per day only).
     batch.set(
-      doc(db, 'prices', productId, 'history', date),
+      doc(
+        db,
+        'prices',
+        productId,
+        'history',
+        store ? `${date}_${store.id}` : date
+      ),
       {
         ...quote,
         source: 'manual',
+        ...(store && { storeId: store.id, storeName: store.name }),
         uploadedAt: serverTimestamp()
       }
     )
 
     const prices = {
       price,
-      previousPrice: previous?.average ?? null,
-      fileDate: date
+      previousPrice: previousAtStore ?? previous?.average ?? null,
+      fileDate: date,
+      ...(store && { storeId: store.id })
     }
 
     const existingItem = target && items.find(
-      candidate => candidate.productId === target.id
+      candidate =>
+        candidate.productId === target.id && candidate.id !== item.id
     )
 
     if (existingItem) {
@@ -293,6 +327,16 @@ function useShoppingItems(listId, products, { onError, userId } = {}) {
     }
 
     track(batch.commit())
+  }
+
+
+  // Where the user plans to buy the item (one of the product's stores).
+  const selectStore = (item, storeId) => {
+    if (!listId) return
+
+    track(
+      updateDoc(itemRef(item.id), { storeId })
+    )
   }
 
 
@@ -329,11 +373,14 @@ function useShoppingItems(listId, products, { onError, userId } = {}) {
       if (product) {
         productId = product.id
       } else if (productId) {
-        // CEASA product not imported yet: create it under its CEASA id
-        // so the next import fills in unit, category and price.
+        // CEASA product not imported yet (or not loaded yet): create it
+        // under its CEASA id so the next import fills in unit, category
+        // and price. No `unit` here: when the product does exist, this
+        // merge must not wipe its real unit (and the rules only let it
+        // touch createdAt).
         batch.set(
           doc(db, 'products', productId),
-          { name: entry.name, unit: null, createdAt: serverTimestamp() },
+          { name: entry.name, createdAt: serverTimestamp() },
           { merge: true }
         )
       } else {
@@ -368,9 +415,7 @@ function useShoppingItems(listId, products, { onError, userId } = {}) {
 
       batch.set(doc(itemsRef()), {
         productId,
-        price: product?.latestPrice?.average ?? null,
-        previousPrice: product?.previousPrice?.average ?? null,
-        fileDate: product?.latestPrice?.fileDate ?? null,
+        ...snapshotPrices(product),
         amount: entry.amount,
         checked: false,
         isCustom: !entry.ceasa,
@@ -487,6 +532,7 @@ function useShoppingItems(listId, products, { onError, userId } = {}) {
     addRecipeItems,
     updateAmount,
     setItemPrice,
+    selectStore,
     swapItem,
     undoSwap,
     dismissSwap,

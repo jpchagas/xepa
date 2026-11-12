@@ -32,16 +32,21 @@ import AddIcon from '@mui/icons-material/Add'
 import CheckCircleIcon from '@mui/icons-material/CheckCircle'
 import CloseIcon from '@mui/icons-material/Close'
 import SearchIcon from '@mui/icons-material/Search'
+import StorefrontOutlinedIcon from '@mui/icons-material/StorefrontOutlined'
 
 // Components
 import SeasonBadge from './SeasonBadge'
+import StorePickerDialog from './StorePickerDialog'
 
 // Utils
 import {
+  formatCurrency,
   formatDecimal,
   getDisplayUnit,
+  getEffectivePrice,
   getItemAmount,
   getProductLabel,
+  getStorePrices,
   normalizeText
 } from '../../utils/shoppingHelpers'
 
@@ -58,6 +63,27 @@ const formatUnit = unit => {
   if (unit === 'DZ') return 'por unidade'
 
   return `por ${getDisplayUnit(unit)}`
+}
+
+// "R$ 10,00 · Zaffari" or "R$ 10,00 – 15,00 · 3 lojas".
+const formatStorePrices = (product, storePrices) => {
+  if (storePrices.length === 0) return null
+
+  const format = entry =>
+    formatCurrency(getEffectivePrice(product.unit, entry.price))
+
+  const cheapest = storePrices[0]
+  const priciest = storePrices.at(-1)
+
+  if (storePrices.length === 1) {
+    return `${format(cheapest)} · ${cheapest.storeName}`
+  }
+
+  const range = cheapest.price === priciest.price
+    ? format(cheapest)
+    : `${format(cheapest)} – ${format(priciest).replace(/^R\$\s?/, '')}`
+
+  return `${range} · ${storePrices.length} lojas`
 }
 
 
@@ -78,6 +104,7 @@ function AddItemDialog({
   const [search, setSearch] = useState('')
   const [pendingKey, setPendingKey] = useState(null)
   const [lastAdded, setLastAdded] = useState(null)
+  const [storeProduct, setStoreProduct] = useState(null)
 
 
   // Hide the "added" confirmation after a moment.
@@ -156,8 +183,20 @@ function AddItemDialog({
     }
   }
 
-  const addProduct = product =>
-    add({ type: 'existing', product }, product.id, getProductLabel(product))
+  // Without a store the list shows the cheapest one.
+  const addProduct = (product, storeId = null) =>
+    add(
+      { type: 'existing', product, ...(storeId && { storeId }) },
+      product.id,
+      getProductLabel(product)
+    )
+
+  const handleSelectStore = storeId => {
+    const product = storeProduct
+
+    setStoreProduct(null)
+    addProduct(product, storeId)
+  }
 
   const addNewProduct = () => {
     const name = search.trim()
@@ -206,6 +245,7 @@ function AddItemDialog({
   // The badge is redundant inside the "Da estação" section itself.
   const renderProduct = (product, { showSeason = true } = {}) => {
     const amount = amountsByProduct.get(product.id)
+    const storePrices = getStorePrices(product)
 
     return (
       <ListItemButton
@@ -219,7 +259,10 @@ function AddItemDialog({
               component="span"
               sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}
             >
-              {[product.brand, formatUnit(product.unit)]
+              {[
+                product.brand,
+                formatStorePrices(product, storePrices) ?? formatUnit(product.unit)
+              ]
                 .filter(Boolean)
                 .join(' · ')}
               {showSeason && seasonalIds.has(product.id) && (
@@ -231,6 +274,21 @@ function AddItemDialog({
             primary: { sx: { fontWeight: 600 } }
           }}
         />
+
+        {storePrices.length > 1 && pendingKey !== product.id && (
+          <IconButton
+            size="small"
+            aria-label={`Escolher loja para ${getProductLabel(product)}`}
+            onClick={event => {
+              event.stopPropagation()
+              setStoreProduct(product)
+            }}
+            onMouseDown={event => event.stopPropagation()}
+            sx={{ mr: 0.5 }}
+          >
+            <StorefrontOutlinedIcon fontSize="small" />
+          </IconButton>
+        )}
 
         {pendingKey === product.id ? (
           <CircularProgress size={22} />
@@ -424,6 +482,13 @@ function AddItemDialog({
           </Typography>
         )}
       </Box>
+
+      <StorePickerDialog
+        open={!!storeProduct}
+        onClose={() => setStoreProduct(null)}
+        product={storeProduct}
+        onSelect={handleSelectStore}
+      />
     </Dialog>
   )
 }

@@ -8,7 +8,7 @@ export default defineConfig([
   globalIgnores(['dist']),
   {
     files: ['**/*.{js,jsx}'],
-    ignores: ['functions/**'],
+    ignores: ['functions/**', 'rules/**'],
     extends: [
       js.configs.recommended,
       reactHooks.configs.flat.recommended,
@@ -33,7 +33,7 @@ export default defineConfig([
     },
   },
   {
-    files: ['functions/**/*.js'],
+    files: ['functions/**/*.js', 'rules/**/*.js'],
     extends: [js.configs.recommended],
     languageOptions: {
       ecmaVersion: 'latest',
