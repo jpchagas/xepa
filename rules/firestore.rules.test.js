@@ -198,6 +198,19 @@ describe('products', () => {
     }, { merge: true }))
   })
 
+  test('a receipt creates a priced product (useReceiptScan)', async () => {
+    await assertSucceeds(setDoc(doc(db(MEMBER), 'products/queijo_new'), {
+      name: 'Queijo', brand: 'Tirol', unit: 'kg',
+      latestPrice: { average: 45.5, min: 45.5, max: 45.5, fileDate: '2026-11-07', source: 'manual', storeId: 'rissul', storeName: 'Rissul' },
+      previousPrice: null,
+      storePrices: {
+        rissul: { price: 45.5, previousPrice: null, fileDate: '2026-11-07', storeName: 'Rissul', updatedBy: MEMBER }
+      },
+      createdAt: serverTimestamp(),
+      priceUpdatedAt: serverTimestamp()
+    }))
+  })
+
   test('CEASA products can not be changed by users', async () => {
     await assertFails(updateDoc(doc(db(MEMBER), 'products/banana_prata'), {
       'latestPrice.average': 0.01
@@ -233,6 +246,13 @@ describe('price history', () => {
     await assertSucceeds(setDoc(ref, { ...manual, average: 14 }))
   })
 
+  test('receipt prices are manual history', async () => {
+    await assertSucceeds(setDoc(
+      doc(db(MEMBER), 'prices/alcool/history/2026-11-05_rissul'),
+      { ...manual, fileDate: '2026-11-05', via: 'receipt' }
+    ))
+  })
+
   test('CEASA quotes can not be written or overwritten', async () => {
     await assertFails(setDoc(doc(db(MEMBER), 'prices/banana_prata/history/2026-11-07'), {
       ...manual, source: 'ceasa'
@@ -251,6 +271,11 @@ describe('server-only and personal data', () => {
     await assertSucceeds(getDoc(doc(db(MEMBER), 'meta/ceasa')))
     await assertFails(setDoc(doc(db(MEMBER), 'meta/ceasa'), { lastStatus: 'ok' }))
     await assertFails(getDoc(doc(db(MEMBER), 'ceasaImports/2026-11-06')))
+  })
+
+  test('the receipt counter is server-only', async () => {
+    await assertFails(getDoc(doc(db(MEMBER), 'receiptUsage/member')))
+    await assertFails(setDoc(doc(db(MEMBER), 'receiptUsage/member'), { date: '2026-11-07', count: 0 }))
   })
 
   test('notifications: only the owner marks them read', async () => {

@@ -1,5 +1,5 @@
 // React
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 // Third-party
 import {
@@ -20,6 +20,7 @@ import AppSnackbar from '../components/feedback/AppSnackbar'
 import ConfirmDialog from '../components/feedback/ConfirmDialog'
 import MainBottomNavigation from '../components/navigation/MainBottomNavigation'
 import NotificationsDialog from '../features/notifications/NotificationsDialog'
+import ReceiptDialog from '../features/receipts/ReceiptDialog'
 import RecipeDialog from '../features/recipes/RecipeDialog'
 import RecipesPanel from '../features/recipes/RecipesPanel'
 import ChangePasswordDialog from '../features/settings/ChangePasswordDialog'
@@ -42,6 +43,7 @@ import useNotifications from '../hooks/useNotifications'
 import usePassword from '../hooks/usePassword'
 import useProducts from '../hooks/useProducts'
 import usePushNotifications from '../hooks/usePushNotifications'
+import useReceiptScan from '../hooks/useReceiptScan'
 import useShoppingItems from '../hooks/useShoppingItems'
 import useShoppingLists from '../hooks/useShoppingLists'
 
@@ -132,6 +134,8 @@ function MainScreen({ user }) {
   const [openRecipe, setOpenRecipe] = useState(null)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [openSwap, setOpenSwap] = useState(null)
+
+  const receiptInputRef = useRef(null)
 
 
   const {
@@ -313,6 +317,13 @@ function MainScreen({ user }) {
     needsPriceUpdate(item, productsById.get(item.productId))
   ).length
 
+  const receipt = useReceiptScan({
+    products,
+    listProductIds,
+    userId: user?.uid,
+    onError: showError
+  })
+
   const getItemName = item =>
     getProductLabel(productsById.get(item.productId), item.productId)
 
@@ -481,6 +492,31 @@ function MainScreen({ user }) {
   }
 
 
+  /** Receipts */
+
+  const openReceiptPicker = () => receiptInputRef.current?.click()
+
+  const handleReceiptFile = event => {
+    const file = event.target.files?.[0]
+
+    // Allow picking the same photo again.
+    event.target.value = ''
+
+    if (file) receipt.scan(file)
+  }
+
+  const handleSaveReceipt = review => {
+    const saved = receipt.save(review)
+
+    if (saved > 0) {
+      showAlert(
+        'success',
+        `${countLabel(saved, 'preço salvo', 'preços salvos')} · ${review.storeName.trim()}`
+      )
+    }
+  }
+
+
   /** Recipes */
 
   const handleAddRecipe = (entries, recipe) => {
@@ -630,6 +666,7 @@ function MainScreen({ user }) {
                 onClearItems={handleClearItems}
                 onDeleteList={handleDeleteList}
                 onLeaveList={handleLeaveList}
+                onScanReceipt={receipt.start}
                 unreadCount={unreadCount}
                 onOpenNotifications={handleOpenNotifications}
               />
@@ -664,6 +701,9 @@ function MainScreen({ user }) {
                 season={SEASON}
                 seasonalIds={SEASONAL_IDS}
                 onOpenSwap={(item, swap) => setOpenSwap({ item, swap })}
+                onRemoveChecked={handleRemoveChecked}
+                onClearItems={handleClearItems}
+                onScanReceipt={receipt.start}
               />
             </>
           ) : (
@@ -740,6 +780,25 @@ function MainScreen({ user }) {
         listName={selectedList?.name}
         canAdd={!!selectedList}
         onAdd={handleAddRecipe}
+      />
+
+      {/* No `capture`: phones offer both the camera and the gallery. */}
+      <input
+        ref={receiptInputRef}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={handleReceiptFile}
+      />
+
+      <ReceiptDialog
+        scan={receipt}
+        products={products}
+        productsById={productsById}
+        stores={knownStores}
+        onClose={receipt.close}
+        onPickPhoto={openReceiptPicker}
+        onSave={handleSaveReceipt}
       />
 
       <CreateListDialog

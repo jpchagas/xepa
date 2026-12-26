@@ -26,6 +26,7 @@ import LogoutIcon from '@mui/icons-material/Logout'
 import MoreHorizIcon from '@mui/icons-material/MoreHoriz'
 import NotificationsNoneIcon from '@mui/icons-material/NotificationsNone'
 import PersonAddAlt1OutlinedIcon from '@mui/icons-material/PersonAddAlt1Outlined'
+import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined'
 import RemoveDoneIcon from '@mui/icons-material/RemoveDone'
 
 // Components
@@ -55,6 +56,7 @@ function ListHeader({
   onOpenMembers,
   onRemoveChecked,
   onClearItems,
+  onScanReceipt,
   onDeleteList,
   onLeaveList
 }) {
@@ -246,6 +248,13 @@ function ListHeader({
             <AddIcon fontSize="small" />
           </ListItemIcon>
           Nova lista
+        </MenuItem>
+
+        <MenuItem onClick={runFromActions(onScanReceipt)}>
+          <ListItemIcon>
+            <ReceiptLongOutlinedIcon fontSize="small" />
+          </ListItemIcon>
+          Ler nota fiscal
         </MenuItem>
 
         {checkedCount > 0 && (

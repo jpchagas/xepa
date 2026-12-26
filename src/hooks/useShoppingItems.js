@@ -1,5 +1,5 @@
 // React
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 // Firebase
 import {
@@ -19,14 +19,14 @@ import { db } from '../services/firebase'
 
 // Utils
 import {
-  cleanStoreName,
+  buildManualPrice,
   findProductByName,
   getItemAmount,
   getItemPricing,
   getKnownStores,
   getLocalIsoDate,
-  normalizeStoreId,
-  normalizeText
+  normalizeText,
+  resolveStore
 } from '../utils/shoppingHelpers'
 
 
@@ -87,6 +87,10 @@ function useShoppingItems(listId, products, { onError, userId } = {}) {
   }, [listId])
 
 
+  // Stores anyone reported a price at (for their known spelling).
+  const knownStores = useMemo(() => getKnownStores(products), [products])
+
+
   // Items from a previously selected list are never shown.
   const isCurrent =
     !!listId && state.listId === listId
@@ -110,6 +114,26 @@ function useShoppingItems(listId, products, { onError, userId } = {}) {
 
   const itemRef = id =>
     doc(db, 'sharedLists', listId, 'items', id)
+
+  // A brand-new item's fields.
+  const newItemData = ({
+    productId,
+    product,
+    amount,
+    storeId = null,
+    isCustom,
+    recipeName = null
+  }) => ({
+    productId,
+    ...snapshotPrices(product),
+    amount,
+    checked: false,
+    isCustom,
+    ...(storeId && { storeId }),
+    ...(recipeName && { recipes: [recipeName] }),
+    addedBy: userId ?? null,
+    createdAt: serverTimestamp()
+  })
 
 
   const updateAmount = (id, amount) => {
@@ -172,7 +196,7 @@ function useShoppingItems(listId, products, { onError, userId } = {}) {
       item => item.productId === productId
     )
 
-    if (existingItem) {
+    if (existingItem && !existingItem.checked) {
       track(
         updateDoc(itemRef(existingItem.id), {
           amount: getItemAmount(existingItem) + 1,
@@ -183,18 +207,29 @@ function useShoppingItems(listId, products, { onError, userId } = {}) {
       return { status: 'incremented', productId }
     }
 
-    track(
-      setDoc(doc(itemsRef()), {
-        productId,
-        ...snapshotPrices(product),
-        amount: 1,
-        checked: false,
-        ...(storeId && { storeId }),
-        addedBy: userId ?? null,
-        createdAt: serverTimestamp(),
-        isCustom: newItem.type === 'new'
-      })
-    )
+    const fresh = newItemData({
+      productId,
+      product,
+      amount: 1,
+      storeId,
+      isCustom: newItem.type === 'new'
+    })
+
+    // Already bought (checked): it's needed again, so it starts over
+    // as a new item (amount 1, no recipes or swap history) and the
+    // other members are notified like any new item.
+    if (existingItem) {
+      const batch = writeBatch(db)
+
+      batch.delete(itemRef(existingItem.id))
+      batch.set(doc(itemsRef()), fresh)
+
+      track(batch.commit())
+
+      return { status: 'readded', productId }
+    }
+
+    track(setDoc(doc(itemsRef()), fresh))
 
     return { status: 'added', productId }
   }
@@ -223,32 +258,19 @@ function useShoppingItems(listId, products, { onError, userId } = {}) {
     const productId = target?.id ?? item.productId
     const priced = target ?? product
 
-    const previous =
-      priced?.latestPrice ??
-      (item.price && { average: item.price, fileDate: item.fileDate })
-
     // Reuse the spelling already known for this store.
-    const typedStore = cleanStoreName(storeName)
-    const storeId = typedStore ? normalizeStoreId(typedStore) : null
-
-    const store = storeId && {
-      id: storeId,
-      name:
-        getKnownStores(products).find(known => known.id === storeId)?.name ??
-        typedStore
-    }
-
-    const previousAtStore =
-      store && priced?.storePrices?.[store.id]?.price
-
+    const store = resolveStore(storeName, knownStores)
     const date = getLocalIsoDate()
 
-    const quote = {
-      average: price,
-      min: price,
-      max: price,
-      fileDate: date
-    }
+    const manual = buildManualPrice({
+      product: priced,
+      price,
+      date,
+      store,
+      userId: userId ?? null,
+      fallbackPrevious:
+        item.price ? { average: item.price, fileDate: item.fileDate } : null
+    })
 
     const batch = writeBatch(db)
 
@@ -258,50 +280,20 @@ function useShoppingItems(listId, products, { onError, userId } = {}) {
       {
         ...(unit && !target?.unit && { unit }),
         ...(brand && !target && { brand }),
-        latestPrice: {
-          ...quote,
-          source: 'manual',
-          ...(store && { storeId: store.id, storeName: store.name })
-        },
-        previousPrice: previous?.average
-          ? { average: previous.average, fileDate: previous.fileDate ?? null }
-          : null,
-        ...(store && {
-          storePrices: {
-            [store.id]: {
-              price,
-              previousPrice: previousAtStore ?? null,
-              fileDate: date,
-              storeName: store.name,
-              updatedBy: userId ?? null
-            }
-          }
-        }),
+        ...manual.product,
         priceUpdatedAt: serverTimestamp()
       },
       { merge: true }
     )
 
-    // One history doc per day and store (CEASA ones are per day only).
     batch.set(
-      doc(
-        db,
-        'prices',
-        productId,
-        'history',
-        store ? `${date}_${store.id}` : date
-      ),
-      {
-        ...quote,
-        source: 'manual',
-        ...(store && { storeId: store.id, storeName: store.name }),
-        uploadedAt: serverTimestamp()
-      }
+      doc(db, 'prices', productId, 'history', manual.historyId),
+      { ...manual.history, uploadedAt: serverTimestamp() }
     )
 
     const prices = {
       price,
-      previousPrice: previousAtStore ?? previous?.average ?? null,
+      previousPrice: manual.previousPrice,
       fileDate: date,
       ...(store && { storeId: store.id })
     }
@@ -342,8 +334,9 @@ function useShoppingItems(listId, products, { onError, userId } = {}) {
 
   // Adds a recipe's ingredients in one batch.
   // entries: [{ productId, name, ceasa, amount }]; productId is null
-  // for products that don't exist yet. Items already on the list get
-  // the amount added (and are unchecked, since more is needed).
+  // for products that don't exist yet. Items still to buy get the
+  // amount added; checked items (already bought) start over as new
+  // items with the recipe's amount.
   const addRecipeItems = (entries, recipeName) => {
     if (!listId || entries.length === 0) return null
 
@@ -399,13 +392,12 @@ function useShoppingItems(listId, products, { onError, userId } = {}) {
         item => item.productId === productId
       )
 
-      if (existingItem) {
+      if (existingItem && !existingItem.checked) {
         batch.update(itemRef(existingItem.id), {
           amount:
             Math.round(
               (getItemAmount(existingItem) + entry.amount) * 1000
             ) / 1000,
-          checked: false,
           recipes: arrayUnion(recipeName)
         })
 
@@ -413,16 +405,18 @@ function useShoppingItems(listId, products, { onError, userId } = {}) {
         continue
       }
 
-      batch.set(doc(itemsRef()), {
-        productId,
-        ...snapshotPrices(product),
-        amount: entry.amount,
-        checked: false,
-        isCustom: !entry.ceasa,
-        recipes: [recipeName],
-        addedBy: userId ?? null,
-        createdAt: serverTimestamp()
-      })
+      if (existingItem) batch.delete(itemRef(existingItem.id))
+
+      batch.set(
+        doc(itemsRef()),
+        newItemData({
+          productId,
+          product,
+          amount: entry.amount,
+          isCustom: !entry.ceasa,
+          recipeName
+        })
+      )
 
       added++
     }

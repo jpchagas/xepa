@@ -12,6 +12,9 @@ import {
 } from 'framer-motion'
 
 import AddIcon from '@mui/icons-material/Add'
+import DeleteSweepOutlinedIcon from '@mui/icons-material/DeleteSweepOutlined'
+import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined'
+import RemoveDoneIcon from '@mui/icons-material/RemoveDone'
 import ShoppingBasketOutlinedIcon from '@mui/icons-material/ShoppingBasketOutlined'
 
 // Components
@@ -105,7 +108,10 @@ function ShoppingList({
   swaps,
   season,
   seasonalIds,
-  onOpenSwap
+  onOpenSwap,
+  onRemoveChecked,
+  onClearItems,
+  onScanReceipt
 }) {
   if (loading) {
     return (
@@ -184,6 +190,46 @@ function ShoppingList({
           Arraste um item para a esquerda para remover
         </Typography>
       )}
+
+      {/* List-wide actions; removals have an undo snackbar. */}
+      <Box
+        sx={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          justifyContent: 'center',
+          gap: 1,
+          mt: 2
+        }}
+      >
+        {onScanReceipt && (
+          <Button
+            size="small"
+            startIcon={<ReceiptLongOutlinedIcon />}
+            onClick={onScanReceipt}
+          >
+            Ler nota fiscal
+          </Button>
+        )}
+
+        {checkedItems.length > 0 && (
+          <Button
+            size="small"
+            startIcon={<RemoveDoneIcon />}
+            onClick={onRemoveChecked}
+          >
+            Remover marcados ({checkedItems.length})
+          </Button>
+        )}
+
+        <Button
+          size="small"
+          color="error"
+          startIcon={<DeleteSweepOutlinedIcon />}
+          onClick={onClearItems}
+        >
+          Limpar lista
+        </Button>
+      </Box>
     </>
   )
 }

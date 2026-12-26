@@ -117,11 +117,8 @@ function AddItemDialog({
   }, [lastAdded])
 
 
-  const amountsByProduct = useMemo(
-    () =>
-      new Map(
-        items.map(item => [item.productId, getItemAmount(item)])
-      ),
+  const itemsByProduct = useMemo(
+    () => new Map(items.map(item => [item.productId, item])),
     [items]
   )
 
@@ -244,7 +241,7 @@ function AddItemDialog({
 
   // The badge is redundant inside the "Da estação" section itself.
   const renderProduct = (product, { showSeason = true } = {}) => {
-    const amount = amountsByProduct.get(product.id)
+    const listItem = itemsByProduct.get(product.id)
     const storePrices = getStorePrices(product)
 
     return (
@@ -292,10 +289,13 @@ function AddItemDialog({
 
         {pendingKey === product.id ? (
           <CircularProgress size={22} />
-        ) : amount !== undefined ? (
+        ) : listItem?.checked ? (
+          // Adding it again starts a new item (useShoppingItems.addItem).
+          <Chip size="small" label="no carrinho" variant="outlined" />
+        ) : listItem ? (
           <Chip
             size="small"
-            label={`${formatDecimal(amount)} na lista`}
+            label={`${formatDecimal(getItemAmount(listItem))} na lista`}
             sx={{ bgcolor: 'primary.main' }}
           />
         ) : (
@@ -401,9 +401,10 @@ function AddItemDialog({
             <CheckCircleIcon fontSize="small" />
 
             <Typography variant="body2" sx={{ fontWeight: 600 }}>
-              {lastAdded?.status === 'incremented'
-                ? `+1 ${lastAdded?.name} na lista`
-                : `${lastAdded?.name} adicionado à lista`}
+              {{
+                incremented: `+1 ${lastAdded?.name} na lista`,
+                readded: `${lastAdded?.name} de volta à lista`
+              }[lastAdded?.status] ?? `${lastAdded?.name} adicionado à lista`}
             </Typography>
           </Box>
         </Collapse>

@@ -4,6 +4,7 @@ import test from 'node:test'
 
 // Utils
 import {
+  buildManualPrice,
   findProductByName,
   getItemPricing,
   getProductLabel,
@@ -12,7 +13,8 @@ import {
   getPriceAgeDays,
   getStorePrices,
   needsPriceUpdate,
-  normalizeStoreId
+  normalizeStoreId,
+  resolveStore
 } from './shoppingHelpers.js'
 
 
@@ -138,4 +140,87 @@ test('needsPriceUpdate flags user prices older than a week', () => {
 
   // No price yet: nothing to update.
   assert.equal(needsPriceUpdate({}, { name: 'Sal' }, today), false)
+})
+
+
+test('resolveStore reuses the known spelling of a store', () => {
+  const known = [{ id: 'zaffari', name: 'Zaffari' }]
+
+  assert.deepEqual(resolveStore('  zaffari ', known), { id: 'zaffari', name: 'Zaffari' })
+  assert.deepEqual(resolveStore('Super  Nacional', known), { id: 'super_nacional', name: 'Super Nacional' })
+  assert.equal(resolveStore('   ', known), null)
+  assert.equal(resolveStore('!!!', known), null)
+})
+
+test('buildManualPrice writes the latest and store prices', () => {
+  const product = {
+    latestPrice: { average: 10, fileDate: '2026-12-01' },
+    storePrices: { zaffari: { price: 11, fileDate: '2026-12-01', storeName: 'Zaffari' } }
+  }
+
+  const manual = buildManualPrice({
+    product,
+    price: 12,
+    date: '2026-12-05',
+    store: { id: 'zaffari', name: 'Zaffari' },
+    userId: 'u1'
+  })
+
+  assert.deepEqual(manual.product, {
+    latestPrice: {
+      average: 12, min: 12, max: 12, fileDate: '2026-12-05',
+      source: 'manual', storeId: 'zaffari', storeName: 'Zaffari'
+    },
+    previousPrice: { average: 10, fileDate: '2026-12-01' },
+    storePrices: {
+      zaffari: { price: 12, previousPrice: 11, fileDate: '2026-12-05', storeName: 'Zaffari', updatedBy: 'u1' }
+    }
+  })
+  assert.equal(manual.historyId, '2026-12-05_zaffari')
+  assert.equal(manual.history.source, 'manual')
+  assert.equal(manual.previousPrice, 11)
+})
+
+test('buildManualPrice keeps newer prices when the report is older', () => {
+  const product = {
+    latestPrice: { average: 10, fileDate: '2026-12-05' },
+    storePrices: { zaffari: { price: 11, fileDate: '2026-12-05' } }
+  }
+
+  const manual = buildManualPrice({
+    product,
+    price: 9,
+    date: '2026-11-20',
+    store: { id: 'zaffari', name: 'Zaffari' }
+  })
+
+  assert.deepEqual(manual.product, {})
+  assert.equal(manual.historyId, '2026-11-20_zaffari')
+})
+
+test('buildManualPrice updates another store without touching a newer latest price', () => {
+  const product = { latestPrice: { average: 10, fileDate: '2026-12-05' } }
+
+  const manual = buildManualPrice({
+    product,
+    price: 9,
+    date: '2026-12-03',
+    store: { id: 'nacional', name: 'Nacional' }
+  })
+
+  assert.equal(manual.product.latestPrice, undefined)
+  assert.equal(manual.product.storePrices.nacional.price, 9)
+})
+
+test('buildManualPrice falls back to the item snapshot as the previous price', () => {
+  const manual = buildManualPrice({
+    product: { name: 'Sabão' },
+    price: 12,
+    date: '2026-12-05',
+    fallbackPrevious: { average: 10, fileDate: '2026-11-01' }
+  })
+
+  assert.deepEqual(manual.product.previousPrice, { average: 10, fileDate: '2026-11-01' })
+  assert.equal(manual.product.storePrices, undefined)
+  assert.equal(manual.historyId, '2026-12-05')
 })

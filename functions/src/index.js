@@ -1,7 +1,11 @@
+// Third-party
+import Anthropic from '@anthropic-ai/sdk'
+
 // Firebase
 import { initializeApp } from 'firebase-admin/app'
 import { FieldValue, getFirestore } from 'firebase-admin/firestore'
 import { setGlobalOptions } from 'firebase-functions'
+import { defineSecret } from 'firebase-functions/params'
 import * as logger from 'firebase-functions/logger'
 import { getMessaging } from 'firebase-admin/messaging'
 import { onDocumentCreated } from 'firebase-functions/v2/firestore'
@@ -12,6 +16,12 @@ import { onSchedule } from 'firebase-functions/v2/scheduler'
 import { addDays, syncCeasaPrices, toLocalIsoDate } from './ceasa/syncPrices.js'
 import { handleItemAdded } from './notifications/itemsAdded.js'
 import { notifyPriceIncreases } from './notifications/priceIncreases.js'
+import {
+  readReceipt as readReceiptData,
+  ReceiptInputError,
+  ReceiptNeedsPhotoError,
+  ReceiptQuotaError
+} from './receipts/readReceipt.js'
 
 
 initializeApp()
@@ -30,6 +40,9 @@ const PRICE_ALERT_MAX_AGE_DAYS = 3
 
 // Same admin as the web app's Settings screen.
 const ADMIN_EMAILS = ['jpchagas@gmail.com']
+
+// firebase functions:secrets:set ANTHROPIC_API_KEY
+const ANTHROPIC_API_KEY = defineSecret('ANTHROPIC_API_KEY')
 
 const RUN_OPTIONS = {
   timeoutSeconds: 540,
@@ -156,5 +169,52 @@ export const notifyListItemAdded = onDocumentCreated(
       listId: event.params.listId,
       item: event.data?.data()
     })
+  }
+)
+
+
+// "Ler nota fiscal": reads a receipt photo (or its NFC-e record) and
+// matches the lines to products. The app saves what the user confirms.
+export const readReceipt = onCall(
+  {
+    secrets: [ANTHROPIC_API_KEY],
+    timeoutSeconds: 120,
+    memory: '512MiB',
+    // Independent of the import's single instance.
+    maxInstances: 10
+  },
+  async request => {
+    const uid = request.auth?.uid
+
+    if (!uid) {
+      throw new HttpsError('unauthenticated', 'Sign in to read receipts.')
+    }
+
+    try {
+      return await readReceiptData({
+        db,
+        anthropic: new Anthropic({ apiKey: ANTHROPIC_API_KEY.value() }),
+        logger,
+        uid,
+        data: request.data,
+        today: toLocalIsoDate(new Date())
+      })
+    } catch (error) {
+      if (error instanceof ReceiptInputError) {
+        throw new HttpsError('invalid-argument', error.message)
+      }
+
+      if (error instanceof ReceiptNeedsPhotoError) {
+        throw new HttpsError('failed-precondition', error.message)
+      }
+
+      if (error instanceof ReceiptQuotaError) {
+        throw new HttpsError('resource-exhausted', error.message)
+      }
+
+      logger.error('Receipt reading failed', { uid, error: error.message })
+
+      throw new HttpsError('internal', 'Could not read the receipt.')
+    }
   }
 )

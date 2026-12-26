@@ -135,6 +135,11 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Daily receipt-reading counter (readReceipt function).
+    match /receiptUsage/{uid} {
+      allow read, write: if false;
+    }
+
 
     // NOTIFICATIONS (created by Cloud Functions; the app marks them read)
     match /users/{uid}/notifications/{id} {

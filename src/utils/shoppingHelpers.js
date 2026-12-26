@@ -179,6 +179,75 @@ export const getKnownStores = products => {
 }
 
 
+// Typed store name -> { id, name } using the spelling already known
+// for that store, or null when empty.
+export const resolveStore = (storeName, knownStores = []) => {
+  const typed = cleanStoreName(storeName)
+
+  if (!typed) return null
+
+  const id = normalizeStoreId(typed)
+
+  if (!id) return null
+
+  return {
+    id,
+    name: knownStores.find(known => known.id === id)?.name ?? typed
+  }
+}
+
+
+// What a user-reported price (price editor or receipt) writes: the
+// product fields to merge and its history doc. A report older than the
+// stored price (an old receipt) only goes to history, so it never hides
+// a newer one. `fallbackPrevious` ({ average, fileDate }) stands in for
+// a product with no latestPrice. Timestamps are added by the caller.
+export const buildManualPrice = ({
+  product,
+  price,
+  date,
+  store = null,
+  userId = null,
+  fallbackPrevious = null
+}) => {
+  const latest = product?.latestPrice ?? fallbackPrevious ?? null
+  const atStore = store ? product?.storePrices?.[store.id] : null
+
+  const isLatest = !latest?.fileDate || date >= latest.fileDate
+  const isLatestAtStore = !atStore?.fileDate || date >= atStore.fileDate
+
+  const quote = { average: price, min: price, max: price, fileDate: date }
+  const storeFields = store ? { storeId: store.id, storeName: store.name } : {}
+
+  return {
+    product: {
+      ...(isLatest && {
+        latestPrice: { ...quote, source: 'manual', ...storeFields },
+        previousPrice: latest?.average
+          ? { average: latest.average, fileDate: latest.fileDate ?? null }
+          : null
+      }),
+      ...(store && isLatestAtStore && {
+        storePrices: {
+          [store.id]: {
+            price,
+            previousPrice: atStore?.price ?? null,
+            fileDate: date,
+            storeName: store.name,
+            updatedBy: userId
+          }
+        }
+      })
+    },
+    // One history doc per day and store (CEASA ones are per day only).
+    historyId: store ? `${date}_${store.id}` : date,
+    history: { ...quote, source: 'manual', ...storeFields },
+    // For the item's own snapshot.
+    previousPrice: atStore?.price ?? latest?.average ?? null
+  }
+}
+
+
 // The product's live price wins over the snapshot saved on the item
 // when it was added, which remains the fallback for older data.
 // Products with store prices use the item's chosen store, or the
